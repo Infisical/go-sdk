@@ -36,9 +36,13 @@ const (
 // invalidateCache drops every cached read response. It is called after a
 // successful write so that later reads do not return the old values.
 func (c *InfisicalClient) invalidateCache() {
-	if c.cache != nil {
-		c.cache.Purge()
+	if c.cache == nil {
+		return
 	}
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	c.cacheGeneration++
+	c.cache.Purge()
 }
 
 type InfisicalClient struct {
@@ -54,7 +58,9 @@ type InfisicalClient struct {
 	// Only one refresh should happen at a time to avoid race conditions.
 	refreshMu sync.Mutex
 
-	cache *expirable.LRU[string, interface{}]
+	cache           *expirable.LRU[string, interface{}]
+	cacheMu         sync.Mutex // Protects the generation check and cache mutations.
+	cacheGeneration uint64
 
 	httpClient *resty.Client
 	config     Config

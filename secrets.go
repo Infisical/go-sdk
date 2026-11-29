@@ -57,7 +57,7 @@ func (s *Secrets) List(options ListSecretsOptions) ([]models.Secret, error) {
 }
 
 func (s *Secrets) ListSecrets(options ListSecretsOptions) (ListSecretsResult, error) {
-	res, err := api.CallListSecretsV3(s.client.cache, s.client.httpClient, options)
+	res, err := api.CallListSecretsV3WithCache(s.client.secretReadCache(), s.client.httpClient, options)
 
 	if err != nil {
 		return ListSecretsResult{}, err
@@ -98,7 +98,7 @@ func (s *Secrets) ListSecrets(options ListSecretsOptions) (ListSecretsResult, er
 }
 
 func (s *Secrets) Retrieve(options RetrieveSecretOptions) (models.Secret, error) {
-	res, err := api.CallRetrieveSecretV3(s.client.cache, s.client.httpClient, options)
+	res, err := api.CallRetrieveSecretV3WithCache(s.client.secretReadCache(), s.client.httpClient, options)
 
 	if err != nil {
 		return models.Secret{}, err
@@ -163,4 +163,36 @@ func (s *Secrets) Batch() BatchSecretsInterface {
 
 func NewSecrets(client *InfisicalClient) SecretsInterface {
 	return &Secrets{client: client}
+}
+
+// A read can span a successful write. Its response may still be returned to
+// the caller, but only reads from the current generation can change the cache.
+type secretReadCache struct {
+	client     *InfisicalClient
+	generation uint64
+}
+
+func (c *InfisicalClient) secretReadCache() api.ReadCache {
+	if c.cache == nil {
+		return nil
+	}
+	c.cacheMu.Lock()
+	defer c.cacheMu.Unlock()
+	return secretReadCache{client: c, generation: c.cacheGeneration}
+}
+
+func (r secretReadCache) Get(key string) (interface{}, bool) {
+	return r.client.cache.Get(key)
+}
+
+func (r secretReadCache) Add(key string, value interface{}) bool {
+	r.client.cacheMu.Lock()
+	defer r.client.cacheMu.Unlock()
+	return r.generation == r.client.cacheGeneration && r.client.cache.Add(key, value)
+}
+
+func (r secretReadCache) Remove(key string) bool {
+	r.client.cacheMu.Lock()
+	defer r.client.cacheMu.Unlock()
+	return r.generation == r.client.cacheGeneration && r.client.cache.Remove(key)
 }

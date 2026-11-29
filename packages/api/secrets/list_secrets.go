@@ -12,7 +12,22 @@ import (
 
 const callListSecretsV3RawOperation = "CallListSecretsV3Raw"
 
+// ReadCache stores raw secret read responses.
+type ReadCache interface {
+	Get(key string) (interface{}, bool)
+	Add(key string, value interface{}) bool
+	Remove(key string) bool
+}
+
 func CallListSecretsV3(cache *expirable.LRU[string, interface{}], httpClient *resty.Client, request ListSecretsV3RawRequest) (ListSecretsV3RawResponse, error) {
+	if cache == nil {
+		return CallListSecretsV3WithCache(nil, httpClient, request)
+	}
+	return CallListSecretsV3WithCache(cache, httpClient, request)
+}
+
+// CallListSecretsV3WithCache is CallListSecretsV3 with a caller-provided cache.
+func CallListSecretsV3WithCache(cache ReadCache, httpClient *resty.Client, request ListSecretsV3RawRequest) (ListSecretsV3RawResponse, error) {
 	var cacheKey string
 
 	if cache != nil {
