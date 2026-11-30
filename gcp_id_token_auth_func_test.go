@@ -1,4 +1,4 @@
-package test
+package infisical_test
 
 import (
 	"context"
