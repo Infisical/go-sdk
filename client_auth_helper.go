@@ -189,8 +189,10 @@ func (c *InfisicalClient) getAuthStrategies() map[util.AuthMethod]func(cred inte
 			return MachineIdentityCredential{}, fmt.Errorf("failed to parse AzureAuthCredential")
 		},
 		util.GCP_ID_TOKEN: func(cred interface{}) (credential MachineIdentityCredential, err error) {
-			if parsedCreds, ok := cred.(models.GCPIDTokenCredential); ok {
-				return c.auth.GcpIdTokenAuthLogin(parsedCreds.IdentityID)
+			// The stored token function must be reused on re-authentication so the client never falls back to the
+			// metadata server's identity
+			if parsedCreds, ok := cred.(gcpIdTokenFuncCredential); ok {
+				return c.auth.GcpIdTokenAuthLogin(parsedCreds.identityID, WithGcpIdTokenFunc(parsedCreds.tokenFunc))
 			}
 			return MachineIdentityCredential{}, fmt.Errorf("failed to parse GCPIDTokenCredential")
 		},
