@@ -25,6 +25,57 @@ type KubernetesAuthLoginOptions struct {
 	ServiceAccountTokenPath string
 }
 
+// GcpIdTokenFunc returns a Google-signed ID token for the given audience, which is the Infisical machine identity ID.
+// It is called again on every re-authentication, so it must return a valid, unexpired token each time.
+// ctx is context.Background() because re-authentication runs in the background, outside any caller's context, so
+// set your own timeout.
+// It can run inside another request's pre-request hook, so it must be safe for concurrent use and must not use the
+// same Infisical client.
+type GcpIdTokenFunc func(ctx context.Context, audience string) (string, error)
+
+type GcpIdTokenAuthOption func(*gcpIdTokenAuthOptions)
+
+type gcpIdTokenAuthOptions struct {
+	tokenFunc GcpIdTokenFunc
+}
+
+// WithGcpIdTokenFunc makes GcpIdTokenAuthLogin get the ID token from tokenFunc instead of the GCP metadata server.
+// The function is also used for re-authentication, so the client never falls back to the metadata server's identity.
+func WithGcpIdTokenFunc(tokenFunc GcpIdTokenFunc) GcpIdTokenAuthOption {
+	return func(o *gcpIdTokenAuthOptions) {
+		o.tokenFunc = tokenFunc
+	}
+}
+
+// gcpIdTokenFuncCredential is kept separate from models.GCPIDTokenCredential because a func field would make that
+// public struct panic when compared with ==.
+type gcpIdTokenFuncCredential struct {
+	identityID string
+	tokenFunc  GcpIdTokenFunc
+}
+
+// callGcpIdTokenFunc recovers panics because it can run in the background refresh goroutine, where a panic would
+// crash the process.
+func callGcpIdTokenFunc(ctx context.Context, tokenFunc GcpIdTokenFunc, audience string) (jwt string, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("GcpIdTokenAuthLogin: ID token function panicked: %v", r)
+		}
+	}()
+
+	jwt, err = tokenFunc(ctx, audience)
+	if err != nil {
+		return "", err
+	}
+
+	jwt = strings.TrimSpace(jwt)
+	if jwt == "" {
+		return "", errors.New("GcpIdTokenAuthLogin: ID token function returned an empty token")
+	}
+
+	return jwt, nil
+}
+
 type AuthInterface interface {
 	SetAccessToken(accessToken string)
 	GetAccessToken() string
@@ -38,7 +89,8 @@ type AuthInterface interface {
 	KubernetesAuthLogin(identityID string, serviceAccountTokenPath string) (credential MachineIdentityCredential, err error)
 	KubernetesRawServiceAccountTokenLogin(identityID string, serviceAccountToken string) (credential MachineIdentityCredential, err error)
 	AzureAuthLogin(identityID string, resource string) (credential MachineIdentityCredential, err error)
-	GcpIdTokenAuthLogin(identityID string) (credential MachineIdentityCredential, err error)
+	// Logs in with GCP ID Token Auth. The ID token comes from the GCP metadata server unless WithGcpIdTokenFunc is passed.
+	GcpIdTokenAuthLogin(identityID string, opts ...GcpIdTokenAuthOption) (credential MachineIdentityCredential, err error)
 	GcpIamAuthLogin(identityID string, serviceAccountKeyFilePath string) (credential MachineIdentityCredential, err error)
 	AwsIamAuthLogin(identityId string) (credential MachineIdentityCredential, err error)
 	OidcAuthLogin(identityId string, jwt string) (credential MachineIdentityCredential, err error)
@@ -238,7 +290,24 @@ func (a *Auth) AzureAuthLogin(identityID string, resource string) (credential Ma
 	return credential, nil
 }
 
-func (a *Auth) GcpIdTokenAuthLogin(identityID string) (credential MachineIdentityCredential, err error) {
+func (a *Auth) GcpIdTokenAuthLogin(identityID string, opts ...GcpIdTokenAuthOption) (credential MachineIdentityCredential, err error) {
+	options := gcpIdTokenAuthOptions{
+		tokenFunc: func(_ context.Context, audience string) (string, error) {
+			return util.GetGCPMetadataToken(a.client.httpClient, audience)
+		},
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&options)
+		}
+	}
+
+	// Falling back to the metadata server here would log in as the machine's own service account instead of the
+	// identity the caller asked for
+	if options.tokenFunc == nil {
+		return MachineIdentityCredential{}, errors.New("GcpIdTokenAuthLogin: WithGcpIdTokenFunc was called with a nil function")
+	}
+
 	if identityID == "" {
 		identityID = os.Getenv(util.INFISICAL_GCP_AUTH_IDENTITY_ID_ENV_NAME)
 	}
@@ -247,7 +316,7 @@ func (a *Auth) GcpIdTokenAuthLogin(identityID string) (credential MachineIdentit
 		organizationSlug = os.Getenv(util.INFISICAL_AUTH_ORGANIZATION_SLUG_ENV_NAME)
 	}
 
-	jwt, jwtError := util.GetGCPMetadataToken(a.client.httpClient, identityID)
+	jwt, jwtError := callGcpIdTokenFunc(context.Background(), options.tokenFunc, identityID)
 
 	if jwtError != nil {
 		return MachineIdentityCredential{}, jwtError
@@ -265,7 +334,7 @@ func (a *Auth) GcpIdTokenAuthLogin(identityID string) (credential MachineIdentit
 
 	a.client.setAccessToken(
 		credential,
-		models.GCPIDTokenCredential{IdentityID: identityID},
+		gcpIdTokenFuncCredential{identityID: identityID, tokenFunc: options.tokenFunc},
 		util.GCP_ID_TOKEN,
 	)
 	return credential, nil
