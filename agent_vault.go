@@ -206,9 +206,12 @@ type AgentVaultListSessionsOptions struct {
 type AgentVaultCreateSessionOptions struct {
 	// The ID of the Agent Vault project to create the session in. Required.
 	ProjectID string
-	// The name of the access bundle the session carries. Set AccessBundle, Services, or both.
+	// The name of the access bundle the session carries. Set AccessBundle, ServiceNames, Services, or any of them.
 	AccessBundle string
-	// Services the session carries itself, instead of or beside its access bundle's: up to 20. Only Agent Vault admins
+	// The names of the project's services that the session carries, such as "github": up to 50 that you're granted,
+	// directly or through an access bundle. They're sent ahead of Services.
+	ServiceNames []string
+	// Services the session carries itself, instead of or beside its access bundle's: up to 30. Only Agent Vault admins
 	// can send them. Each has the same fields as a service in an access bundle, except that its name is optional for
 	// HTTP and MCP services (database and SSH services need one), its values can't use variables, and it can't use
 	// OAuth or member-provided values.
@@ -724,10 +727,19 @@ func (s *AgentVaultSessions) Create(options AgentVaultCreateSessionOptions) (Age
 		onBehalfOf = &api.OnBehalfOfRequest{UserEmail: options.OnBehalfOf.UserEmail, UserID: options.OnBehalfOf.UserID}
 	}
 
+	var services []api.InlineService
+	if len(options.ServiceNames) > 0 {
+		services = make([]api.InlineService, 0, len(options.ServiceNames)+len(options.Services))
+		for _, name := range options.ServiceNames {
+			services = append(services, api.ServiceName(name))
+		}
+	}
+	services = append(services, options.Services...)
+
 	res, err := api.CallCreateSessionV1(s.client.onceHTTPClient(), api.CreateSessionRequest{
 		ProjectID:    options.ProjectID,
 		AccessBundle: options.AccessBundle,
-		Services:     options.Services,
+		Services:     services,
 		TTL:          options.TTL,
 		Label:        options.Label,
 		Metadata:     options.Metadata,
