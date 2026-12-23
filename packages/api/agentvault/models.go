@@ -215,18 +215,22 @@ type SessionSubstitution struct {
 	Surfaces    []SubstitutionSurface `json:"surfaces"`
 }
 
-// SessionService is a service sent with a session, as Infisical returns it: without its token, password or values.
-// Type says which fields are set: HostPattern, AllowedMethods, AllowedPathPrefixes, CustomHeaders and Substitutions
-// for "http"; ServerURL, Transport, HostPattern, AllowedTools and CustomHeaders for "mcp"; Host, Port, Database and
-// TLS for "postgres" and "mysql"; and Host and Port for "ssh".
+// SessionService is a service a session carries, as Infisical returns it: without its token, password or values. A
+// service the session names from its project has only ID, Name, Description, Type, HostPattern and IsInline. For a
+// service sent with the session, Type says which fields are set: HostPattern, AllowedMethods, AllowedPathPrefixes,
+// CustomHeaders and Substitutions for "http"; ServerURL, Transport, HostPattern, AllowedTools and CustomHeaders for
+// "mcp"; Host, Port, Database and TLS for "postgres" and "mysql"; and Host and Port for "ssh".
 type SessionService struct {
 	ID string `json:"id"`
 	// The name the service was sent with, or its host if it was sent without one.
 	Name string `json:"name"`
 	// What the service is for, or nil if it was sent without a description.
-	Description *string                  `json:"description,omitempty"`
-	Type        ServiceType              `json:"type"`
-	Credential  SessionServiceCredential `json:"credential"`
+	Description *string     `json:"description,omitempty"`
+	Type        ServiceType `json:"type"`
+	// False for one of the project's services that the session names, and true for a service sent with the session.
+	// Nil from an Infisical version that doesn't return it, where every service was sent with the session.
+	IsInline   *bool                    `json:"isInline,omitempty"`
+	Credential SessionServiceCredential `json:"credential"`
 
 	HostPattern string `json:"hostPattern,omitempty"`
 	// The HTTP methods the service allows, or nil for every method.
@@ -262,8 +266,8 @@ type Session struct {
 	CreatedAt time.Time  `json:"createdAt"`
 	// The access bundle the session carries, or nil if it carries only services of its own.
 	AccessBundle *SessionAccessBundle `json:"accessBundle"`
-	// The services sent with the session when it was created, without their secrets. Empty if it carries only an
-	// access bundle.
+	// The services the session names from its project or was sent with, without their secrets. Empty if it carries
+	// only an access bundle.
 	Services []SessionService `json:"services"`
 	// The session's metadata as key-value pairs, such as {"runId": "8812"}. Empty if it has none.
 	Metadata map[string]string `json:"metadata"`
@@ -282,7 +286,8 @@ type CreatedSession struct {
 	CreatedAt time.Time  `json:"createdAt"`
 	// The access bundle the session carries, or nil if it carries only services of its own.
 	AccessBundle *SessionAccessBundle `json:"accessBundle"`
-	// The services sent with the session, without their secrets. Empty if it carries only an access bundle.
+	// The services the session names from its project or was sent with, without their secrets. Empty if it carries
+	// only an access bundle.
 	Services []SessionService `json:"services"`
 	// The session's metadata as key-value pairs. Empty if it has none.
 	Metadata map[string]string `json:"metadata"`

@@ -494,6 +494,49 @@ func TestSessionsCreateSendsInlineServicesWithTheirTypes(t *testing.T) {
 	})
 }
 
+func TestSessionsCreateSendsServiceNamesAheadOfInlineServices(t *testing.T) {
+	created := map[string]any{}
+	for k, v := range exampleCreatedSession {
+		created[k] = v
+	}
+	created["services"] = []any{map[string]any{
+		"id": "3a5c7e9b-2d4f-4a6c-8e1b-5d7f9a2c4e6b", "name": "github", "description": nil, "type": "http",
+		"hostPattern": "api.github.com", "isInline": false,
+	}}
+	server := newAgentVaultServer(t, jsonResponse(200, map[string]any{"session": created}))
+	session, err := newAgentVaultTestClient(t, server.url).Sessions().Create(AgentVaultCreateSessionOptions{
+		ProjectID:    testProjectID,
+		ServiceNames: []string{"github", "linear"},
+		Services:     []AgentVaultInlineService{AgentVaultInlineHTTPService{HostPattern: "pypi.org", Credential: AgentVaultPassthroughCredential{}}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertJSON(t, server.only().Body["services"], []any{
+		"github",
+		"linear",
+		map[string]any{"type": "http", "hostPattern": "pypi.org", "credential": map[string]any{"type": "passthrough"}},
+	})
+	if len(session.Services) != 1 || session.Services[0].IsInline == nil || *session.Services[0].IsInline {
+		t.Fatalf("services %+v weren't read as one of the project's", session.Services)
+	}
+	if session.Services[0].HostPattern != "api.github.com" {
+		t.Fatalf("host pattern %q", session.Services[0].HostPattern)
+	}
+}
+
+func TestSessionsCreateLeavesOutServicesWithoutAny(t *testing.T) {
+	server := newAgentVaultServer(t, jsonResponse(200, map[string]any{"session": exampleCreatedSession}))
+	if _, err := newAgentVaultTestClient(t, server.url).Sessions().Create(AgentVaultCreateSessionOptions{
+		ProjectID: testProjectID, AccessBundle: "release",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := server.only().Body["services"]; ok {
+		t.Fatal("services were sent for a session without any")
+	}
+}
+
 func TestInlineMCPServicesDefaultToStreamableHTTP(t *testing.T) {
 	assertJSON(t, AgentVaultInlineMCPService{ServerURL: "https://mcp.example.com/mcp", Credential: AgentVaultBearerCredential{Value: "x"}},
 		map[string]any{"type": "mcp", "serverUrl": "https://mcp.example.com/mcp", "transport": "streamable-http", "credential": map[string]any{"type": "bearer", "value": "x"}})

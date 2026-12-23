@@ -14,6 +14,11 @@ type InlineService interface {
 	isInlineService()
 }
 
+// ServiceName names one of the project's services in a session's services. It's sent as the name alone.
+type ServiceName string
+
+func (ServiceName) isInlineService() {}
+
 // HTTPCredential is the credential of an InlineHTTPService: a BearerCredential, a BasicCredential or a
 // PassthroughCredential.
 type HTTPCredential interface {
