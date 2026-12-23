@@ -14,6 +14,14 @@ import (
 const callRetrieveSecretV3RawOperation = "CallRetrieveSecretV3Raw"
 
 func CallRetrieveSecretV3(cache *expirable.LRU[string, interface{}], httpClient *resty.Client, request RetrieveSecretV3RawRequest) (RetrieveSecretV3RawResponse, error) {
+	if cache == nil {
+		return CallRetrieveSecretV3WithCache(nil, httpClient, request)
+	}
+	return CallRetrieveSecretV3WithCache(cache, httpClient, request)
+}
+
+// CallRetrieveSecretV3WithCache is CallRetrieveSecretV3 with a caller-provided cache.
+func CallRetrieveSecretV3WithCache(cache ReadCache, httpClient *resty.Client, request RetrieveSecretV3RawRequest) (RetrieveSecretV3RawResponse, error) {
 	var cacheKey string
 
 	if cache != nil {
